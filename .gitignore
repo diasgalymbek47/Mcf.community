@@ -1,0 +1,29 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+TestResults/
+
+# JetBrains Rider
+.idea/
+
+# Node / Vite / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+.eslintcache
+
+# Databases / Local storage
+*.db
+*.db-shm
+*.db-wal
+
+# OS / Misc
+.DS_Store
+Thumbs.db
+*.log
