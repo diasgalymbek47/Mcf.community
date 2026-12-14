@@ -1,6 +1,17 @@
-export const MOCKSERVER_BASE_URL =
-  (import.meta.env.VITE_MOCKSERVER_URL as string | undefined)?.replace(/\/+$/, '') ||
-  'http://localhost:1080';
+import { getApiBaseUrl, getMockServerUrl } from '../settings/runtimeSettings';
+
+const MOCKSERVER_TARGET_HEADER = 'X-MockServer-Target';
+
+function buildProxyUrl(path: string): string {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return `${getApiBaseUrl()}/api/mockserver-proxy${normalized}`;
+}
+
+function withTargetHeader(headers?: HeadersInit): Headers {
+  const result = new Headers(headers);
+  result.set(MOCKSERVER_TARGET_HEADER, getMockServerUrl());
+  return result;
+}
 
 export type MockActionKind = 'mock' | 'forward' | 'callback';
 
@@ -183,9 +194,9 @@ async function readErrorMessage(response: Response): Promise<string> {
 }
 
 export async function getMockServerStatus(): Promise<MockServerStatus> {
-  const response = await fetch(`${MOCKSERVER_BASE_URL}/mockserver/status`, {
+  const response = await fetch(buildProxyUrl('/mockserver/status'), {
     method: 'PUT',
-    headers: { Accept: 'application/json' },
+    headers: withTargetHeader({ Accept: 'application/json' }),
   });
   if (!response.ok) throw new Error(await readErrorMessage(response));
   return (await response.json()) as MockServerStatus;
@@ -193,10 +204,10 @@ export async function getMockServerStatus(): Promise<MockServerStatus> {
 
 export async function getActiveExpectations(): Promise<MockServerExpectation[]> {
   const response = await fetch(
-    `${MOCKSERVER_BASE_URL}/mockserver/retrieve?type=ACTIVE_EXPECTATIONS&format=JSON`,
+    buildProxyUrl('/mockserver/retrieve?type=ACTIVE_EXPECTATIONS&format=JSON'),
     {
       method: 'PUT',
-      headers: { Accept: 'application/json' },
+      headers: withTargetHeader({ Accept: 'application/json' }),
     },
   );
   if (!response.ok) throw new Error(await readErrorMessage(response));
@@ -206,10 +217,10 @@ export async function getActiveExpectations(): Promise<MockServerExpectation[]> 
 
 export async function getRecordedLogs(): Promise<RecordedLogEntry[]> {
   const response = await fetch(
-    `${MOCKSERVER_BASE_URL}/mockserver/retrieve?type=REQUEST_RESPONSES&format=JSON`,
+    buildProxyUrl('/mockserver/retrieve?type=REQUEST_RESPONSES&format=JSON'),
     {
       method: 'PUT',
-      headers: { Accept: 'application/json' },
+      headers: withTargetHeader({ Accept: 'application/json' }),
     },
   );
   if (!response.ok) throw new Error(await readErrorMessage(response));
@@ -218,36 +229,38 @@ export async function getRecordedLogs(): Promise<RecordedLogEntry[]> {
 }
 
 export async function saveExpectation(expectation: MockServerExpectation): Promise<void> {
-  const response = await fetch(`${MOCKSERVER_BASE_URL}/mockserver/expectation`, {
+  const response = await fetch(buildProxyUrl('/mockserver/expectation'), {
     method: 'PUT',
-    headers: {
+    headers: withTargetHeader({
       'Content-Type': 'application/json',
       Accept: 'application/json',
-    },
+    }),
     body: JSON.stringify(expectation),
   });
   if (!response.ok) throw new Error(await readErrorMessage(response));
 }
 
 export async function deleteExpectationById(id: string): Promise<void> {
-  const response = await fetch(`${MOCKSERVER_BASE_URL}/mockserver/clear?type=EXPECTATIONS`, {
+  const response = await fetch(buildProxyUrl('/mockserver/clear?type=EXPECTATIONS'), {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: withTargetHeader({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ id }),
   });
   if (!response.ok) throw new Error(await readErrorMessage(response));
 }
 
 export async function clearMockServerLogs(): Promise<void> {
-  const response = await fetch(`${MOCKSERVER_BASE_URL}/mockserver/clear?type=LOG`, {
+  const response = await fetch(buildProxyUrl('/mockserver/clear?type=LOG'), {
     method: 'PUT',
+    headers: withTargetHeader(),
   });
   if (!response.ok) throw new Error(await readErrorMessage(response));
 }
 
 export async function resetMockServer(): Promise<void> {
-  const response = await fetch(`${MOCKSERVER_BASE_URL}/mockserver/reset`, {
+  const response = await fetch(buildProxyUrl('/mockserver/reset'), {
     method: 'PUT',
+    headers: withTargetHeader(),
   });
   if (!response.ok) throw new Error(await readErrorMessage(response));
 }
@@ -259,7 +272,7 @@ export async function sendMockTestRequest(params: {
   body?: string;
 }): Promise<TestRequestResult> {
   const normalizedPath = params.path.startsWith('/') ? params.path : `/${params.path}`;
-  const reqHeaders = new Headers();
+  const reqHeaders = withTargetHeader();
   for (const h of params.headers) {
     if (h.key.trim()) {
       reqHeaders.set(h.key.trim(), h.value);
@@ -269,7 +282,7 @@ export async function sendMockTestRequest(params: {
   const canHaveBody = !['GET', 'HEAD'].includes(params.method.toUpperCase());
   const started = performance.now();
 
-  const response = await fetch(`${MOCKSERVER_BASE_URL}${normalizedPath}`, {
+  const response = await fetch(buildProxyUrl(normalizedPath), {
     method: params.method.toUpperCase(),
     headers: reqHeaders,
     body: canHaveBody && params.body ? params.body : undefined,

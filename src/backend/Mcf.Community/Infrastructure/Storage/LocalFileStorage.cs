@@ -1,15 +1,19 @@
 using Application.Abstractions;
+using Application.Settings;
 
 namespace Infrastructure.Storage;
 
-public sealed class LocalFileStorage : IFileStorage
+public sealed class LocalFileStorage(IRuntimeSettingsProvider settingsProvider) : IFileStorage
 {
-    private readonly string _rootPath;
-
-    public LocalFileStorage(string rootPath)
+    private string ResolveRootPath()
     {
-        _rootPath = rootPath;
-        Directory.CreateDirectory(_rootPath);
+        var configuredPath = Environment.ExpandEnvironmentVariables(settingsProvider.Current.Storage.AttachmentsPath);
+        var rootPath = Path.IsPathRooted(configuredPath)
+            ? Path.GetFullPath(configuredPath)
+            : Path.GetFullPath(configuredPath, settingsProvider.BaseDirectory);
+
+        Directory.CreateDirectory(rootPath);
+        return rootPath;
     }
 
     public async Task<string> SaveAsync(
@@ -17,11 +21,11 @@ public sealed class LocalFileStorage : IFileStorage
         string originalFileName,
         CancellationToken cancellationToken = default)
     {
-        Directory.CreateDirectory(_rootPath);
+        var rootPath = ResolveRootPath();
 
         var extension = Path.GetExtension(Path.GetFileName(originalFileName));
         var storedFileName = $"{Guid.CreateVersion7():N}{extension}";
-        var fullPath = Path.Combine(_rootPath, storedFileName);
+        var fullPath = Path.Combine(rootPath, storedFileName);
 
         await using var fileStream = new FileStream(
             fullPath,
@@ -37,8 +41,9 @@ public sealed class LocalFileStorage : IFileStorage
 
     public Task<Stream?> OpenReadAsync(string storedFileName, CancellationToken cancellationToken = default)
     {
+        var rootPath = ResolveRootPath();
         var safeName = Path.GetFileName(storedFileName);
-        var fullPath = Path.Combine(_rootPath, safeName);
+        var fullPath = Path.Combine(rootPath, safeName);
 
         if (!File.Exists(fullPath))
             return Task.FromResult<Stream?>(null);
@@ -56,8 +61,9 @@ public sealed class LocalFileStorage : IFileStorage
 
     public Task DeleteAsync(string storedFileName, CancellationToken cancellationToken = default)
     {
+        var rootPath = ResolveRootPath();
         var safeName = Path.GetFileName(storedFileName);
-        var fullPath = Path.Combine(_rootPath, safeName);
+        var fullPath = Path.Combine(rootPath, safeName);
 
         if (File.Exists(fullPath))
         {

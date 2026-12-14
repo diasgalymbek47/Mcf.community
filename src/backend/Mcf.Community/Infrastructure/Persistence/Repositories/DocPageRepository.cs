@@ -1,3 +1,4 @@
+using Domain.Common;
 using Domain.Entities;
 using Domain.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -6,24 +7,82 @@ namespace Infrastructure.Persistence.Repositories;
 
 public sealed class DocPageRepository(AppDbContext dbContext) : IDocPageRepository
 {
-    public async Task<IReadOnlyList<DocPage>> GetAllAsync(
-        string? search = null,
+    public async Task<PagedList<DocPage>> GetPagedAsync(
+        DocPageQueryFilter filter,
         CancellationToken cancellationToken = default)
     {
+        var (page, pageSize) = PaginationDefaults.Normalize(filter.Page, filter.PageSize, defaultPageSize: 50);
+
         IQueryable<DocPage> query = dbContext.DocPages.AsNoTracking();
 
-        if (!string.IsNullOrWhiteSpace(search))
+        if (!string.IsNullOrWhiteSpace(filter.Search))
         {
-            var pattern = $"%{search.Trim()}%";
+            var pattern = $"%{filter.Search.Trim()}%";
             query = query.Where(p =>
                 EF.Functions.Like(p.Title, pattern) ||
                 EF.Functions.Like(p.Content, pattern));
         }
 
-        return await query
-            .OrderBy(p => p.SortOrder)
-            .ThenBy(p => p.CreatedAtUtc)
+        if (filter.ParentId.HasValue)
+        {
+            query = query.Where(p => p.ParentId == filter.ParentId.Value);
+        }
+        else if (filter.RootOnly == true)
+        {
+            query = query.Where(p => p.ParentId == null);
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Icon))
+        {
+            var icon = filter.Icon.Trim();
+            query = query.Where(p => p.Icon == icon);
+        }
+
+        if (filter.CreatedFrom.HasValue)
+        {
+            query = query.Where(p => p.CreatedAtUtc >= filter.CreatedFrom.Value);
+        }
+
+        if (filter.CreatedTo.HasValue)
+        {
+            query = query.Where(p => p.CreatedAtUtc <= filter.CreatedTo.Value);
+        }
+
+        if (filter.UpdatedFrom.HasValue)
+        {
+            query = query.Where(p => p.UpdatedAtUtc >= filter.UpdatedFrom.Value);
+        }
+
+        if (filter.UpdatedTo.HasValue)
+        {
+            query = query.Where(p => p.UpdatedAtUtc <= filter.UpdatedTo.Value);
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var isDesc = string.Equals(filter.SortDir, "desc", StringComparison.OrdinalIgnoreCase);
+        query = (filter.SortBy?.Trim().ToLowerInvariant()) switch
+        {
+            "title" => isDesc
+                ? query.OrderByDescending(p => p.Title)
+                : query.OrderBy(p => p.Title),
+            "createdat" => isDesc
+                ? query.OrderByDescending(p => p.CreatedAtUtc)
+                : query.OrderBy(p => p.CreatedAtUtc),
+            "updatedat" => isDesc
+                ? query.OrderByDescending(p => p.UpdatedAtUtc)
+                : query.OrderBy(p => p.UpdatedAtUtc),
+            _ => isDesc
+                ? query.OrderByDescending(p => p.SortOrder).ThenByDescending(p => p.CreatedAtUtc)
+                : query.OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAtUtc),
+        };
+
+        var items = await query
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
+
+        return new PagedList<DocPage>(items, totalCount, page, pageSize);
     }
 
     public async Task<DocPage?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)

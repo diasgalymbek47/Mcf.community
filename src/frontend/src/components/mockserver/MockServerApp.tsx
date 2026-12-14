@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   ArrowRightLeft,
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -15,6 +16,7 @@ import {
   Search,
   Send,
   Server,
+  Settings,
   Sparkles,
   Trash2,
   Webhook,
@@ -30,7 +32,6 @@ import {
   getExpectationSummary,
   getMockServerStatus,
   getRecordedLogs,
-  MOCKSERVER_BASE_URL,
   resetMockServer,
   saveExpectation,
   sendMockTestRequest,
@@ -41,6 +42,8 @@ import {
   type TestRequestResult,
 } from '../../api/mockServerApi';
 import { AppSwitcher, type ActiveApp } from '../AppSwitcher';
+import { PaginationBar } from '../PaginationBar';
+import { useRuntimeSettings } from '../../settings/runtimeSettings';
 import { ExpectationModal } from './ExpectationModal';
 
 type MockSection = 'expectations' | 'logs' | 'tester';
@@ -48,6 +51,7 @@ type MockSection = 'expectations' | 'logs' | 'tester';
 interface MockServerAppProps {
   activeApp: ActiveApp;
   onSelectApp: (app: ActiveApp) => void;
+  onOpenSettings: () => void;
   onToast: (kind: 'success' | 'error', text: string) => void;
 }
 
@@ -80,7 +84,15 @@ function getMethodBadgeClass(method?: string): string {
   }
 }
 
-export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerAppProps) {
+export function MockServerApp({
+  activeApp,
+  onSelectApp,
+  onOpenSettings,
+  onToast,
+}: MockServerAppProps) {
+  const { settings } = useRuntimeSettings();
+  const mockServerUrl = settings.endpoints.mockServerUrl;
+
   const [section, setSection] = useState<MockSection>('expectations');
   const [status, setStatus] = useState<MockServerStatus | null>(null);
   const [online, setOnline] = useState<boolean | null>(null);
@@ -93,6 +105,9 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
 
   const [searchQuery, setSearchQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | MockActionKind>('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Expectation Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -132,12 +147,12 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
       setError(
         err instanceof Error
           ? err.message
-          : `MockServer недоступен (${MOCKSERVER_BASE_URL}). Запустите docker-compose.mockserver.yml.`,
+          : `MockServer недоступен (${mockServerUrl}). Запустите docker-compose.mockserver.yml.`,
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [mockServerUrl]);
 
   useEffect(() => {
     void refreshAll();
@@ -150,15 +165,37 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
         return false;
       }
       if (q) {
+        const kind = getExpectationKind(exp);
+        const kindLabel = kind === 'mock' ? 'мок' : kind;
         const pathMatch = (exp.httpRequest.path ?? '').toLowerCase().includes(q);
         const methodMatch = (exp.httpRequest.method ?? 'ANY').toLowerCase().includes(q);
         const summaryMatch = getExpectationSummary(exp).toLowerCase().includes(q);
         const idMatch = (exp.id ?? '').toLowerCase().includes(q);
-        if (!pathMatch && !methodMatch && !summaryMatch && !idMatch) return false;
+        const kindMatch = kind.includes(q) || kindLabel.includes(q);
+        if (!pathMatch && !methodMatch && !summaryMatch && !idMatch && !kindMatch) return false;
       }
       return true;
     });
   }, [expectations, kindFilter, searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [kindFilter, searchQuery]);
+
+  const paginatedExpectations = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return filteredExpectations.slice(start, start + pageSize);
+  }, [filteredExpectations, page, pageSize]);
+
+  const handleCopyId = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+    } catch {
+      onToast('error', 'Не удалось скопировать ID');
+    }
+  };
 
   const counts = useMemo(() => {
     let mock = 0;
@@ -399,7 +436,7 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Поиск по пути или типу..."
+                placeholder="Поиск по ID, пути, методу или типу..."
               />
               {searchQuery && (
                 <button
@@ -415,6 +452,16 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
 
           <button
             type="button"
+            className="jira-btn jira-btn--subtle"
+            onClick={onOpenSettings}
+            title="Настройки приложения"
+          >
+            <Settings size={15} />
+            <span>Настройки</span>
+          </button>
+
+          <button
+            type="button"
             className={`jira-status-pill ${
               online === true
                 ? 'jira-status-pill--online'
@@ -423,7 +470,7 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
                   : ''
             }`}
             onClick={() => void refreshAll()}
-            title={`MockServer: ${MOCKSERVER_BASE_URL}`}
+            title={`MockServer: ${mockServerUrl}`}
           >
             {online === false ? <WifiOff size={14} /> : <Wifi size={14} />}
             <span>
@@ -444,7 +491,6 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
             <div className="jira-project-card__avatar ms-avatar">MS</div>
             <div className="jira-project-card__meta">
               <div className="jira-project-card__name">MockServer</div>
-              <div className="jira-project-card__type">Docker · :1080</div>
             </div>
           </div>
 
@@ -498,7 +544,7 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
           <div className="jira-sidebar__footer">
             <div className="jira-sidebar__endpoint">
               <span className="jira-sidebar__endpoint-label">MockServer URL</span>
-              <code>{MOCKSERVER_BASE_URL}</code>
+              <code>{mockServerUrl}</code>
             </div>
           </div>
         </aside>
@@ -533,7 +579,7 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
                   ? 'Настраивайте статические моки, проксирование Forward и динамические Callback-обработчики.'
                   : section === 'logs'
                     ? 'Все входящие HTTP-запросы и ответы, обработанные контейнером mcf-mockserver.'
-                    : `Отправляйте тестовые HTTP-запросы напрямую на ${MOCKSERVER_BASE_URL}.`}
+                    : `Отправляйте тестовые HTTP-запросы напрямую на ${mockServerUrl}.`}
               </p>
             </div>
 
@@ -718,16 +764,17 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
                   <table className="jira-table">
                     <thead>
                       <tr>
-                        <th style={{ width: '9%' }}>Метод</th>
-                        <th style={{ width: '28%' }}>Путь (Path)</th>
-                        <th style={{ width: '12%' }}>Тип</th>
-                        <th style={{ width: '28%' }}>Действие</th>
-                        <th style={{ width: '9%' }}>Лимит</th>
-                        <th style={{ width: '14%', textAlign: 'right' }}>Действия</th>
+                        <th style={{ width: '16%' }}>ID</th>
+                        <th style={{ width: '8%' }}>Метод</th>
+                        <th style={{ width: '24%' }}>Путь (Path)</th>
+                        <th style={{ width: '10%' }}>Тип</th>
+                        <th style={{ width: '22%' }}>Действие</th>
+                        <th style={{ width: '7%' }}>Лимит</th>
+                        <th style={{ width: '13%', textAlign: 'right' }}>Действия</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredExpectations.map((exp, idx) => {
+                      {paginatedExpectations.map((exp, idx) => {
                         const kind = getExpectationKind(exp);
                         const summary = getExpectationSummary(exp);
                         const timesLabel =
@@ -737,6 +784,29 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
 
                         return (
                           <tr key={exp.id ?? idx}>
+                            <td>
+                              {exp.id ? (
+                                <div className="jira-id-cell">
+                                  <code className="jira-id-code" title={exp.id}>
+                                    {exp.id}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    className="jira-icon-btn jira-icon-btn--xs"
+                                    onClick={() => void handleCopyId(exp.id!)}
+                                    title="Скопировать ID"
+                                  >
+                                    {copiedId === exp.id ? (
+                                      <Check size={13} className="jira-success-icon" />
+                                    ) : (
+                                      <Copy size={13} />
+                                    )}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="jira-muted-text">—</span>
+                              )}
+                            </td>
                             <td>
                               <span
                                 className={`ms-method-badge ${getMethodBadgeClass(
@@ -809,6 +879,16 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
                     </tbody>
                   </table>
                 </div>
+              )}
+
+              {!loading && filteredExpectations.length > 0 && (
+                <PaginationBar
+                  page={page}
+                  pageSize={pageSize}
+                  totalCount={filteredExpectations.length}
+                  onPageChange={setPage}
+                  onPageSizeChange={setPageSize}
+                />
               )}
             </div>
           )}
@@ -910,7 +990,7 @@ export function MockServerApp({ activeApp, onSelectApp, onToast }: MockServerApp
           {section === 'tester' && (
             <div className="ms-tester-grid">
               <form className="jira-card ms-tester-card" onSubmit={handleRunTest}>
-                <div className="ms-section-box__title">Отправить запрос на {MOCKSERVER_BASE_URL}</div>
+                <div className="ms-section-box__title">Отправить запрос на {mockServerUrl}</div>
 
                 <div className="ms-request-line">
                   <select

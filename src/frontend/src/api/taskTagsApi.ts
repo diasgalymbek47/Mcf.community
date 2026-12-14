@@ -1,6 +1,19 @@
+import { getApiBaseUrl } from '../settings/runtimeSettings';
+import type { PagedResponse } from './pagination';
+
 export interface TaskTag {
   id: string;
   name: string;
+}
+
+export interface TaskTagQueryParams {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  nameStartsWith?: string;
+  onlyUsed?: boolean;
+  sortBy?: 'name' | 'id';
+  sortDir?: 'asc' | 'desc';
 }
 
 export class ApiError extends Error {
@@ -15,7 +28,9 @@ export class ApiError extends Error {
   }
 }
 
-export const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') || 'http://localhost:5181';
+export function getCurrentApiBaseUrl(): string {
+  return getApiBaseUrl();
+}
 
 interface FastEndpointsErrorBody {
   message?: string;
@@ -48,8 +63,20 @@ async function parseError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, fieldErrors);
 }
 
-export async function getAllTaskTags(): Promise<TaskTag[]> {
-  const response = await fetch(`${API_BASE_URL}/api/task-tags`, {
+export async function getTaskTagsPaged(
+  params?: TaskTagQueryParams,
+): Promise<PagedResponse<TaskTag>> {
+  const query = new URLSearchParams();
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.pageSize) query.set('pageSize', String(params.pageSize));
+  if (params?.search?.trim()) query.set('search', params.search.trim());
+  if (params?.nameStartsWith?.trim()) query.set('nameStartsWith', params.nameStartsWith.trim());
+  if (params?.onlyUsed !== undefined) query.set('onlyUsed', String(params.onlyUsed));
+  if (params?.sortBy) query.set('sortBy', params.sortBy);
+  if (params?.sortDir) query.set('sortDir', params.sortDir);
+
+  const qs = query.toString();
+  const response = await fetch(`${getApiBaseUrl()}/api/task-tags${qs ? `?${qs}` : ''}`, {
     headers: { Accept: 'application/json' },
   });
 
@@ -57,11 +84,16 @@ export async function getAllTaskTags(): Promise<TaskTag[]> {
     throw await parseError(response);
   }
 
-  return (await response.json()) as TaskTag[];
+  return (await response.json()) as PagedResponse<TaskTag>;
+}
+
+export async function getAllTaskTags(params?: TaskTagQueryParams): Promise<TaskTag[]> {
+  const paged = await getTaskTagsPaged({ page: 1, pageSize: 500, ...params });
+  return paged.items;
 }
 
 export async function createTaskTag(name: string): Promise<TaskTag> {
-  const response = await fetch(`${API_BASE_URL}/api/task-tags`, {
+  const response = await fetch(`${getApiBaseUrl()}/api/task-tags`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -78,7 +110,7 @@ export async function createTaskTag(name: string): Promise<TaskTag> {
 }
 
 export async function updateTaskTag(id: string, name: string): Promise<TaskTag> {
-  const response = await fetch(`${API_BASE_URL}/api/task-tags/${encodeURIComponent(id)}`, {
+  const response = await fetch(`${getApiBaseUrl()}/api/task-tags/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -95,7 +127,7 @@ export async function updateTaskTag(id: string, name: string): Promise<TaskTag> 
 }
 
 export async function deleteTaskTag(id: string): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/task-tags/${encodeURIComponent(id)}`, {
+  const response = await fetch(`${getApiBaseUrl()}/api/task-tags/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
 

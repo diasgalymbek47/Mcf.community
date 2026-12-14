@@ -1,6 +1,8 @@
 # .NET
 bin/
 obj/
+publish/
+out/
 *.user
 *.suo
 *.userosscache
@@ -15,6 +17,7 @@ TestResults/
 node_modules/
 dist/
 dist-ssr/
+build/
 *.local
 .eslintcache
 

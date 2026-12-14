@@ -1,4 +1,21 @@
-import { API_BASE_URL, ApiError } from './taskTagsApi';
+import { getApiBaseUrl } from '../settings/runtimeSettings';
+import type { PagedResponse } from './pagination';
+import { ApiError } from './taskTagsApi';
+
+export interface DocPageQueryParams {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  parentId?: string;
+  rootOnly?: boolean;
+  icon?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  updatedFrom?: string;
+  updatedTo?: string;
+  sortBy?: 'sortOrder' | 'title' | 'createdAt' | 'updatedAt';
+  sortDir?: 'asc' | 'desc';
+}
 
 export interface DocPage {
   id: string;
@@ -45,18 +62,39 @@ async function parseError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, fieldErrors);
 }
 
-export async function getAllDocPages(search?: string): Promise<DocPage[]> {
-  const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
-  const response = await fetch(`${API_BASE_URL}/api/docs${qs}`, {
+export async function getDocPagesPaged(
+  params?: DocPageQueryParams,
+): Promise<PagedResponse<DocPage>> {
+  const query = new URLSearchParams();
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.pageSize) query.set('pageSize', String(params.pageSize));
+  if (params?.search?.trim()) query.set('search', params.search.trim());
+  if (params?.parentId) query.set('parentId', params.parentId);
+  if (params?.rootOnly !== undefined) query.set('rootOnly', String(params.rootOnly));
+  if (params?.icon?.trim()) query.set('icon', params.icon.trim());
+  if (params?.createdFrom) query.set('createdFrom', params.createdFrom);
+  if (params?.createdTo) query.set('createdTo', params.createdTo);
+  if (params?.updatedFrom) query.set('updatedFrom', params.updatedFrom);
+  if (params?.updatedTo) query.set('updatedTo', params.updatedTo);
+  if (params?.sortBy) query.set('sortBy', params.sortBy);
+  if (params?.sortDir) query.set('sortDir', params.sortDir);
+
+  const qs = query.toString();
+  const response = await fetch(`${getApiBaseUrl()}/api/docs${qs ? `?${qs}` : ''}`, {
     headers: { Accept: 'application/json' },
   });
 
   if (!response.ok) throw await parseError(response);
-  return (await response.json()) as DocPage[];
+  return (await response.json()) as PagedResponse<DocPage>;
+}
+
+export async function getAllDocPages(search?: string): Promise<DocPage[]> {
+  const paged = await getDocPagesPaged({ page: 1, pageSize: 500, search });
+  return paged.items;
 }
 
 export async function createDocPage(payload: SaveDocPagePayload): Promise<DocPage> {
-  const response = await fetch(`${API_BASE_URL}/api/docs`, {
+  const response = await fetch(`${getApiBaseUrl()}/api/docs`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -70,7 +108,7 @@ export async function createDocPage(payload: SaveDocPagePayload): Promise<DocPag
 }
 
 export async function updateDocPage(id: string, payload: SaveDocPagePayload): Promise<DocPage> {
-  const response = await fetch(`${API_BASE_URL}/api/docs/${encodeURIComponent(id)}`, {
+  const response = await fetch(`${getApiBaseUrl()}/api/docs/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -84,7 +122,7 @@ export async function updateDocPage(id: string, payload: SaveDocPagePayload): Pr
 }
 
 export async function deleteDocPage(id: string): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/docs/${encodeURIComponent(id)}`, {
+  const response = await fetch(`${getApiBaseUrl()}/api/docs/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
 

@@ -1,5 +1,6 @@
 using Application.Abstractions;
 using Ardalis.Result;
+using Domain.Common;
 using Domain.Entities;
 using Domain.Repositories;
 
@@ -9,12 +10,34 @@ public sealed class DocPageService(
     IDocPageRepository repository,
     IUnitOfWork unitOfWork) : IDocPageService
 {
-    public async Task<IReadOnlyList<DocPageDto>> GetAllAsync(
-        string? search = null,
+    public async Task<PagedList<DocPageDto>> GetPagedAsync(
+        DocPageSearchQuery query,
         CancellationToken cancellationToken = default)
     {
-        var pages = await repository.GetAllAsync(search, cancellationToken);
-        return pages.Select(MapToDto).ToList();
+        var (page, pageSize) = PaginationDefaults.Normalize(query.Page, query.PageSize, defaultPageSize: 50);
+
+        var filter = new DocPageQueryFilter
+        {
+            Page = page,
+            PageSize = pageSize,
+            Search = query.Search,
+            ParentId = query.ParentId,
+            RootOnly = query.RootOnly,
+            Icon = query.Icon,
+            CreatedFrom = query.CreatedFrom,
+            CreatedTo = query.CreatedTo,
+            UpdatedFrom = query.UpdatedFrom,
+            UpdatedTo = query.UpdatedTo,
+            SortBy = query.SortBy,
+            SortDir = query.SortDir,
+        };
+
+        var result = await repository.GetPagedAsync(filter, cancellationToken);
+        return new PagedList<DocPageDto>(
+            result.Items.Select(MapToDto).ToList(),
+            result.TotalCount,
+            result.Page,
+            result.PageSize);
     }
 
     public async Task<Result<DocPageDto>> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)

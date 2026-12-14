@@ -76,7 +76,7 @@ public class DocPageConfiguration : IEntityTypeConfiguration<DocPage>
                 - [x] Реализован CRUD тегов и задач с вложениями
                 - [x] Добавлена Канбан-доска
                 - [x] Подключена документация проекта
-                """
+                """.Replace("\r\n", "\n")
         });
     }
 }

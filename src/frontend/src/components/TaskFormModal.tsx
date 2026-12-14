@@ -22,6 +22,7 @@ import {
   isImageAttachment,
   toDateTimeLocalValue,
 } from '../utils/formatters';
+import { useRuntimeSettings } from '../settings/runtimeSettings';
 import { KANBAN_COLUMNS, type TaskStatus } from '../utils/taskStatuses';
 import { TagBadge } from './TagBadge';
 
@@ -55,6 +56,8 @@ export function TaskFormModal({
   onSave,
   onQuickCreateTag,
 }: TaskFormModalProps) {
+  const { settings } = useRuntimeSettings();
+  const maxAttachmentSizeMb = settings.storage.maxAttachmentSizeMb;
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<TaskStatus>('Todo');
@@ -418,7 +421,7 @@ export function TaskFormModal({
                   <kbd className="jira-kbd-inline">Ctrl+V</kbd>
                 </div>
                 <span className="jira-dropzone__sub">
-                  Изображения, скриншоты, PDF и любые файлы до 25 МБ
+                  Изображения, скриншоты, PDF и любые файлы до {maxAttachmentSizeMb} МБ
                 </span>
                 <input
                   ref={fileInputRef}

@@ -1,0 +1,13 @@
+{
+  "endpoints": {
+    "apiBaseUrl": "http://10.70.3.24:5181",
+    "mockServerUrl": "https://mock.mc-finance.kz"
+  },
+  "app": {
+    "projectName": "MCF Community",
+    "projectSubtitle": "Software project",
+    "defaultSection": "kanban",
+    "toastDurationMs": 3600,
+    "autoRefreshIntervalSec": 0
+  }
+}

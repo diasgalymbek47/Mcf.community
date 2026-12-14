@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Eye,
@@ -18,7 +18,8 @@ import {
   getDeadlineStatus,
   isImageAttachment,
 } from '../utils/formatters';
-import { getStatusMeta } from '../utils/taskStatuses';
+import { getStatusMeta, KANBAN_COLUMNS, type TaskStatus } from '../utils/taskStatuses';
+import { PaginationBar } from './PaginationBar';
 import { TagBadge } from './TagBadge';
 
 interface TasksViewProps {
@@ -48,14 +49,26 @@ export function TasksView({
   onDeleteTask,
 }: TasksViewProps) {
   const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
+  const [selectedStatus, setSelectedStatus] = useState<TaskStatus | 'all'>('all');
+  const [onlyWithAttachments, setOnlyWithAttachments] = useState(false);
   const [deadlineFilter, setDeadlineFilter] = useState<DeadlineFilter>('all');
   const [viewMode, setViewMode] = useState<TaskViewMode>('list');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
     return tasks.filter((task) => {
+      if (selectedStatus !== 'all' && task.status !== selectedStatus) {
+        return false;
+      }
+
       if (selectedTagId && !task.tags.some((t) => t.id === selectedTagId)) {
+        return false;
+      }
+
+      if (onlyWithAttachments && task.attachments.length === 0) {
         return false;
       }
 
@@ -77,10 +90,23 @@ export function TasksView({
 
       return true;
     });
-  }, [tasks, selectedTagId, deadlineFilter, searchQuery]);
+  }, [tasks, selectedStatus, selectedTagId, onlyWithAttachments, deadlineFilter, searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedStatus, selectedTagId, onlyWithAttachments, deadlineFilter, searchQuery]);
+
+  const paginatedTasks = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return filteredTasks.slice(start, start + pageSize);
+  }, [filteredTasks, page, pageSize]);
 
   const hasActiveFilters =
-    selectedTagId !== null || deadlineFilter !== 'all' || searchQuery.trim().length > 0;
+    selectedStatus !== 'all' ||
+    selectedTagId !== null ||
+    onlyWithAttachments ||
+    deadlineFilter !== 'all' ||
+    searchQuery.trim().length > 0;
 
   return (
     <div className="jira-tasks-view">
@@ -109,6 +135,21 @@ export function TasksView({
 
         <div className="jira-toolbar">
           <div className="jira-toolbar__left">
+            <select
+              className="jira-input jira-select"
+              style={{ width: 'auto', minWidth: 140 }}
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value as TaskStatus | 'all')}
+              aria-label="Фильтр по статусу"
+            >
+              <option value="all">Все статусы</option>
+              {KANBAN_COLUMNS.map((col) => (
+                <option key={col.status} value={col.status}>
+                  {col.label}
+                </option>
+              ))}
+            </select>
+
             <div className="jira-deadline-filters">
               <button
                 type="button"
@@ -134,6 +175,16 @@ export function TasksView({
                 onClick={() => setDeadlineFilter('overdue')}
               >
                 Просроченные
+              </button>
+              <button
+                type="button"
+                className={`jira-filter-pill ${
+                  onlyWithAttachments ? 'jira-filter-pill--active' : ''
+                }`}
+                onClick={() => setOnlyWithAttachments((v) => !v)}
+              >
+                <Paperclip size={13} />
+                <span>С файлами</span>
               </button>
             </div>
             <span className="jira-toolbar__count">
@@ -187,7 +238,9 @@ export function TasksView({
               type="button"
               className="jira-btn jira-btn--subtle"
               onClick={() => {
+                setSelectedStatus('all');
                 setSelectedTagId(null);
+                setOnlyWithAttachments(false);
                 setDeadlineFilter('all');
                 onResetSearch();
               }}
@@ -216,7 +269,7 @@ export function TasksView({
               </tr>
             </thead>
             <tbody>
-              {filteredTasks.map((task) => {
+              {paginatedTasks.map((task) => {
                 const deadlineStatus = getDeadlineStatus(task.deadline);
                 const statusMeta = getStatusMeta(task.status);
                 const previewImages = task.attachments
@@ -338,7 +391,7 @@ export function TasksView({
         </div>
       ) : (
         <div className="jira-tasks-grid">
-          {filteredTasks.map((task) => {
+          {paginatedTasks.map((task) => {
             const deadlineStatus = getDeadlineStatus(task.deadline);
             const statusMeta = getStatusMeta(task.status);
             const coverImage = task.attachments.find((a) =>
@@ -432,6 +485,16 @@ export function TasksView({
             );
           })}
         </div>
+      )}
+
+      {!loading && filteredTasks.length > 0 && (
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          totalCount={filteredTasks.length}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       )}
     </div>
   );

@@ -1,7 +1,9 @@
 using Application.Abstractions;
+using Application.Settings;
 using Domain.Repositories;
 using Infrastructure.Persistence;
 using Infrastructure.Persistence.Repositories;
+using Infrastructure.Settings;
 using Infrastructure.Storage;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -17,32 +19,39 @@ public static class DependencyInjection
         IConfiguration configuration,
         string? contentRootPath = null)
     {
-        var connectionString = configuration.GetConnectionString("DefaultConnection")
-            ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
+        var settingsProvider = new FileRuntimeSettingsProvider(configuration, contentRootPath);
+        services.AddSingleton<IRuntimeSettingsProvider>(settingsProvider);
 
-        var resolvedConnectionString = ResolveSqliteConnectionString(connectionString, contentRootPath);
+        services.AddDbContext<AppDbContext>((sp, options) =>
+        {
+            var provider = sp.GetRequiredService<IRuntimeSettingsProvider>();
+            var connectionString = provider.Current.Database.ConnectionString;
+            var resolvedConnectionString = ResolveSqliteConnectionString(connectionString, provider.BaseDirectory);
 
-        services.AddDbContext<AppDbContext>(options =>
             options.UseSqlite(
                 resolvedConnectionString,
-                sqliteOptions => sqliteOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
+                sqliteOptions => sqliteOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName));
+        });
 
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<ITaskTagRepository, TaskTagRepository>();
         services.AddScoped<ITaskItemRepository, TaskItemRepository>();
         services.AddScoped<IDocPageRepository, DocPageRepository>();
-
-        var configuredAttachmentsPath = configuration["Storage:AttachmentsPath"] ?? "../../../../../DB/Attachments";
-        var attachmentsRootPath = Path.IsPathRooted(configuredAttachmentsPath)
-            ? configuredAttachmentsPath
-            : Path.GetFullPath(configuredAttachmentsPath, contentRootPath ?? Directory.GetCurrentDirectory());
-
-        services.AddSingleton<IFileStorage>(new LocalFileStorage(attachmentsRootPath));
+        services.AddSingleton<IFileStorage, LocalFileStorage>();
 
         return services;
     }
 
-    private static string ResolveSqliteConnectionString(string connectionString, string? contentRootPath)
+    public static async Task ApplyDatabaseMigrationsAsync(
+        this IServiceProvider serviceProvider,
+        CancellationToken cancellationToken = default)
+    {
+        await using var scope = serviceProvider.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await dbContext.Database.MigrateAsync(cancellationToken);
+    }
+
+    private static string ResolveSqliteConnectionString(string connectionString, string? baseDirectory)
     {
         var builder = new SqliteConnectionStringBuilder(connectionString);
 
@@ -52,9 +61,10 @@ public static class DependencyInjection
             return builder.ToString();
         }
 
-        var dbPath = Path.IsPathRooted(builder.DataSource)
-            ? builder.DataSource
-            : Path.GetFullPath(builder.DataSource, contentRootPath ?? Directory.GetCurrentDirectory());
+        var expandedDataSource = Environment.ExpandEnvironmentVariables(builder.DataSource);
+        var dbPath = Path.IsPathRooted(expandedDataSource)
+            ? Path.GetFullPath(expandedDataSource)
+            : Path.GetFullPath(expandedDataSource, baseDirectory ?? Directory.GetCurrentDirectory());
 
         var directory = Path.GetDirectoryName(dbPath);
         if (!string.IsNullOrEmpty(directory))

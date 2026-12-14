@@ -1,0 +1,14 @@
+{
+  "storage": {
+    "attachmentsPath": "D:/DB/McfCommunity/Attachments",
+    "maxAttachmentSizeMb": 25
+  },
+  "database": {
+    "connectionString": "Data Source=D:/DB/McfCommunity/McfCommunityDb.db"
+  },
+  "cors": {
+    "allowedOrigins": [
+      "http://localhost:5173"
+    ]
+  }
+}

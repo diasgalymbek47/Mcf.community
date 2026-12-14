@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   Tag,
   Trash2,
   Wifi,
@@ -29,7 +30,6 @@ import {
   type SaveDocPagePayload,
 } from './api/docsApi';
 import {
-  API_BASE_URL,
   ApiError,
   createTaskTag,
   deleteTaskTag,
@@ -37,6 +37,7 @@ import {
   updateTaskTag,
   type TaskTag,
 } from './api/taskTagsApi';
+import { fetchBackendSettings } from './api/settingsApi';
 import {
   createTask,
   deleteTask,
@@ -58,13 +59,16 @@ import { DeleteTaskModal } from './components/DeleteTaskModal';
 import { DocsView } from './components/DocsView';
 import { KanbanBoard } from './components/KanbanBoard';
 import { MockServerApp } from './components/mockserver/MockServerApp';
+import { PaginationBar } from './components/PaginationBar';
+import { SettingsView } from './components/SettingsView';
 import { TagBadge } from './components/TagBadge';
 import { TaskDetailModal } from './components/TaskDetailModal';
 import { TaskFormModal } from './components/TaskFormModal';
 import { TasksView } from './components/TasksView';
+import { useRuntimeSettings } from './settings/runtimeSettings';
 import { getStatusMeta, type TaskStatus } from './utils/taskStatuses';
 
-type ActiveSection = 'kanban' | 'tasks' | 'docs' | 'tags';
+type ActiveSection = 'kanban' | 'tasks' | 'docs' | 'tags' | 'settings';
 type TagViewMode = 'table' | 'grid';
 
 interface ToastItem {
@@ -112,16 +116,31 @@ function applyOptimisticMove(
 }
 
 export function App() {
+  const { settings } = useRuntimeSettings();
+  const apiBaseUrl = settings.endpoints.apiBaseUrl;
+  const toastDurationMs = settings.app.toastDurationMs;
+  const autoRefreshIntervalSec = settings.app.autoRefreshIntervalSec;
+
   const [activeApp, setActiveApp] = useState<ActiveApp>(() =>
     window.location.hash === '#mockserver' ? 'mockserver' : 'tracker',
   );
-  const [section, setSection] = useState<ActiveSection>('kanban');
+  const [section, setSection] = useState<ActiveSection>(
+    () => (settings.app.defaultSection as ActiveSection) || 'kanban',
+  );
 
   const handleSelectApp = useCallback((app: ActiveApp) => {
     setActiveApp(app);
     window.history.replaceState(null, '', app === 'mockserver' ? '#mockserver' : '#tracker');
   }, []);
+
+  const handleOpenSettingsFromOtherApp = useCallback(() => {
+    setActiveApp('tracker');
+    setSection('settings');
+    window.history.replaceState(null, '', '#tracker');
+  }, []);
   const [tagViewMode, setTagViewMode] = useState<TagViewMode>('table');
+  const [tagsPage, setTagsPage] = useState(1);
+  const [tagsPageSize, setTagsPageSize] = useState(20);
 
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [tags, setTags] = useState<TaskTag[]>([]);
@@ -163,13 +182,16 @@ export function App() {
     [tasks, viewingTaskId],
   );
 
-  const pushToast = useCallback((kind: 'success' | 'error', text: string) => {
-    const id = ++toastCounter.current;
-    setToasts((prev) => [...prev, { id, kind, text }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3600);
-  }, []);
+  const pushToast = useCallback(
+    (kind: 'success' | 'error', text: string) => {
+      const id = ++toastCounter.current;
+      setToasts((prev) => [...prev, { id, kind, text }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, toastDurationMs);
+    },
+    [toastDurationMs],
+  );
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -189,16 +211,27 @@ export function App() {
       setLoadError(
         err instanceof ApiError
           ? err.message
-          : `Не удалось подключиться к API (${API_BASE_URL}). Убедитесь, что бэкенд запущен.`,
+          : `Не удалось подключиться к API (${apiBaseUrl}). Убедитесь, что бэкенд запущен.`,
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [apiBaseUrl]);
 
   useEffect(() => {
+    void fetchBackendSettings(apiBaseUrl).catch(() => {
+      // Backend might be offline; keep local settings
+    });
     void fetchAll();
-  }, [fetchAll]);
+  }, [apiBaseUrl, fetchAll]);
+
+  useEffect(() => {
+    if (!autoRefreshIntervalSec || autoRefreshIntervalSec <= 0) return;
+    const timer = window.setInterval(() => {
+      void fetchAll();
+    }, autoRefreshIntervalSec * 1000);
+    return () => window.clearInterval(timer);
+  }, [autoRefreshIntervalSec, fetchAll]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -229,6 +262,15 @@ export function App() {
       (t) => t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q),
     );
   }, [tags, searchQuery]);
+
+  useEffect(() => {
+    setTagsPage(1);
+  }, [searchQuery]);
+
+  const paginatedTags = useMemo(() => {
+    const start = (tagsPage - 1) * tagsPageSize;
+    return filteredTags.slice(start, start + tagsPageSize);
+  }, [filteredTags, tagsPage, tagsPageSize]);
 
   // --- Tag CRUD ---
   const handleCreateTag = async (name: string): Promise<TaskTag> => {
@@ -506,6 +548,11 @@ export function App() {
       title: 'Теги задач',
       subtitle: 'Создавайте и управляйте уникальными тегами (Feature, Bug, B2C, C2C и др.).',
     },
+    settings: {
+      crumb: 'Настройки',
+      title: 'Настройки приложения',
+      subtitle: 'Раздельные конфигурации для фронтенда (config.json) и бэкенда (backend-settings.json) с применением на лету.',
+    },
   }[section];
 
   if (activeApp === 'mockserver') {
@@ -514,6 +561,7 @@ export function App() {
         <MockServerApp
           activeApp={activeApp}
           onSelectApp={handleSelectApp}
+          onOpenSettings={handleOpenSettingsFromOtherApp}
           onToast={pushToast}
         />
         <div className="jira-toasts" aria-live="polite">
@@ -552,7 +600,7 @@ export function App() {
                 />
               </svg>
             </span>
-            <span className="jira-brand__name">MCF Community</span>
+            <span className="jira-brand__name">{settings.app.projectName}</span>
           </div>
 
           <nav className="jira-topnav" aria-label="Основная навигация">
@@ -583,6 +631,13 @@ export function App() {
               onClick={() => setSection('tags')}
             >
               Теги задач
+            </button>
+            <button
+              type="button"
+              className={`jira-topnav__item ${section === 'settings' ? 'jira-topnav__item--active' : ''}`}
+              onClick={() => setSection('settings')}
+            >
+              Настройки
             </button>
           </nav>
 
@@ -637,7 +692,7 @@ export function App() {
                   : ''
             }`}
             onClick={() => void fetchAll()}
-            title={`API: ${API_BASE_URL} (нажмите для обновления)`}
+            title={`API: ${apiBaseUrl} (нажмите для обновления)`}
           >
             {apiOnline === false ? <WifiOff size={14} /> : <Wifi size={14} />}
             <span>
@@ -655,10 +710,12 @@ export function App() {
         {/* Left Jira Sidebar */}
         <aside className="jira-sidebar">
           <div className="jira-project-card">
-            <div className="jira-project-card__avatar">MC</div>
+            <div className="jira-project-card__avatar">
+              {settings.app.projectName.slice(0, 2).toUpperCase() || 'MC'}
+            </div>
             <div className="jira-project-card__meta">
-              <div className="jira-project-card__name">Mcf.Community</div>
-              <div className="jira-project-card__type">Software project</div>
+              <div className="jira-project-card__name">{settings.app.projectName}</div>
+              <div className="jira-project-card__type">{settings.app.projectSubtitle}</div>
             </div>
           </div>
 
@@ -701,10 +758,22 @@ export function App() {
             </button>
           </div>
 
+          <div className="jira-sidebar__group">
+            <div className="jira-sidebar__heading">СИСТЕМА</div>
+            <button
+              type="button"
+              className={`jira-nav-item ${section === 'settings' ? 'jira-nav-item--active' : ''}`}
+              onClick={() => setSection('settings')}
+            >
+              <Settings size={17} />
+              <span className="jira-nav-item__label">Настройки</span>
+            </button>
+          </div>
+
           <div className="jira-sidebar__footer">
             <div className="jira-sidebar__endpoint">
               <span className="jira-sidebar__endpoint-label">Backend API</span>
-              <code>{API_BASE_URL}</code>
+              <code>{apiBaseUrl}</code>
             </div>
           </div>
         </aside>
@@ -712,13 +781,15 @@ export function App() {
         {/* Main Workspace */}
         <main
           className={`jira-main ${
-            section === 'kanban' || section === 'docs' ? 'jira-main--wide' : ''
+            section === 'kanban' || section === 'docs' || section === 'settings'
+              ? 'jira-main--wide'
+              : ''
           }`}
         >
           <div className="jira-breadcrumb">
             <span>Проекты</span>
             <ChevronRight size={14} />
-            <span>Mcf.Community</span>
+            <span>{settings.app.projectName}</span>
             <ChevronRight size={14} />
             <span className="jira-breadcrumb__current">{sectionMeta.crumb}</span>
           </div>
@@ -729,36 +800,38 @@ export function App() {
               <p className="jira-page-subtitle">{sectionMeta.subtitle}</p>
             </div>
 
-            <div className="jira-page-actions">
-              <button
-                type="button"
-                className="jira-btn jira-btn--subtle"
-                onClick={() => void fetchAll()}
-                disabled={loading}
-              >
-                <RefreshCw size={15} className={loading ? 'jira-spin' : ''} />
-                <span>Обновить</span>
-              </button>
-              {section === 'tags' ? (
+            {section !== 'settings' && (
+              <div className="jira-page-actions">
                 <button
                   type="button"
-                  className="jira-btn jira-btn--primary"
-                  onClick={() => setIsCreateTagOpen(true)}
+                  className="jira-btn jira-btn--subtle"
+                  onClick={() => void fetchAll()}
+                  disabled={loading}
                 >
-                  <Plus size={16} />
-                  <span>Создать тег</span>
+                  <RefreshCw size={15} className={loading ? 'jira-spin' : ''} />
+                  <span>Обновить</span>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  className="jira-btn jira-btn--primary"
-                  onClick={() => openCreateTask('Todo')}
-                >
-                  <Plus size={16} />
-                  <span>Создать задачу</span>
-                </button>
-              )}
-            </div>
+                {section === 'tags' ? (
+                  <button
+                    type="button"
+                    className="jira-btn jira-btn--primary"
+                    onClick={() => setIsCreateTagOpen(true)}
+                  >
+                    <Plus size={16} />
+                    <span>Создать тег</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="jira-btn jira-btn--primary"
+                    onClick={() => openCreateTask('Todo')}
+                  >
+                    <Plus size={16} />
+                    <span>Создать задачу</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {loadError && (
@@ -810,6 +883,11 @@ export function App() {
               onCreatePage={handleCreateDocPage}
               onUpdatePage={handleUpdateDocPage}
               onRequestDelete={(page, childCount) => setDocToDelete({ page, childCount })}
+            />
+          ) : section === 'settings' ? (
+            <SettingsView
+              onToast={pushToast}
+              onSettingsApplied={() => void fetchAll()}
             />
           ) : (
             <>
@@ -922,7 +1000,7 @@ export function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredTags.map((tag) => {
+                      {paginatedTags.map((tag) => {
                         const isEditing = editingTagId === tag.id;
                         return (
                           <tr key={tag.id} className={isEditing ? 'jira-row--editing' : ''}>
@@ -1031,7 +1109,7 @@ export function App() {
                 </div>
               ) : (
                 <div className="jira-tag-grid">
-                  {filteredTags.map((tag) => {
+                  {paginatedTags.map((tag) => {
                     const isEditing = editingTagId === tag.id;
                     return (
                       <div key={tag.id} className="jira-tag-card">
@@ -1128,6 +1206,16 @@ export function App() {
                     );
                   })}
                 </div>
+              )}
+
+              {!loading && filteredTags.length > 0 && (
+                <PaginationBar
+                  page={tagsPage}
+                  pageSize={tagsPageSize}
+                  totalCount={filteredTags.length}
+                  onPageChange={setTagsPage}
+                  onPageSizeChange={setTagsPageSize}
+                />
               )}
             </>
           )}

@@ -1,3 +1,4 @@
+using Domain.Common;
 using Domain.Entities;
 using Domain.Enums;
 
@@ -5,10 +6,8 @@ namespace Domain.Repositories;
 
 public interface ITaskItemRepository
 {
-    Task<IReadOnlyList<TaskItem>> GetAllAsync(
-        Guid? tagId = null,
-        string? search = null,
-        TaskItemStatus? status = null,
+    Task<PagedList<TaskItem>> GetPagedAsync(
+        TaskItemQueryFilter filter,
         CancellationToken cancellationToken = default);
     Task<TaskItem?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TaskItem>> GetByStatusTrackedAsync(

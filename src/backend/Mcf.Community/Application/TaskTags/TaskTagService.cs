@@ -1,5 +1,6 @@
 using Application.Abstractions;
 using Ardalis.Result;
+using Domain.Common;
 using Domain.Entities;
 using Domain.Repositories;
 
@@ -9,10 +10,29 @@ public sealed class TaskTagService(
     ITaskTagRepository repository,
     IUnitOfWork unitOfWork) : ITaskTagService
 {
-    public async Task<IReadOnlyList<TaskTagDto>> GetAllAsync(CancellationToken cancellationToken = default)
+    public async Task<PagedList<TaskTagDto>> GetPagedAsync(
+        TaskTagSearchQuery query,
+        CancellationToken cancellationToken = default)
     {
-        var tags = await repository.GetAllAsync(cancellationToken);
-        return tags.Select(t => new TaskTagDto(t.Id, t.Name)).ToList();
+        var (page, pageSize) = PaginationDefaults.Normalize(query.Page, query.PageSize);
+
+        var filter = new TaskTagQueryFilter
+        {
+            Page = page,
+            PageSize = pageSize,
+            Search = query.Search,
+            NameStartsWith = query.NameStartsWith,
+            OnlyUsed = query.OnlyUsed,
+            SortBy = query.SortBy,
+            SortDir = query.SortDir,
+        };
+
+        var result = await repository.GetPagedAsync(filter, cancellationToken);
+        return new PagedList<TaskTagDto>(
+            result.Items.Select(t => new TaskTagDto(t.Id, t.Name)).ToList(),
+            result.TotalCount,
+            result.Page,
+            result.PageSize);
     }
 
     public async Task<Result<TaskTagDto>> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)

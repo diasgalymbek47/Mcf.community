@@ -1,6 +1,8 @@
 using Application.Abstractions;
+using Application.Settings;
 using Application.TaskTags;
 using Ardalis.Result;
+using Domain.Common;
 using Domain.Entities;
 using Domain.Enums;
 using Domain.Repositories;
@@ -11,26 +13,50 @@ public sealed class TaskItemService(
     ITaskItemRepository taskRepository,
     ITaskTagRepository tagRepository,
     IFileStorage fileStorage,
-    IUnitOfWork unitOfWork) : ITaskItemService
+    IUnitOfWork unitOfWork,
+    IRuntimeSettingsProvider settingsProvider) : ITaskItemService
 {
-    public const long MaxAttachmentSizeBytes = 25 * 1024 * 1024; // 25 MB
+    public long MaxAttachmentSizeBytes =>
+        Math.Max(1, settingsProvider.Current.Storage.MaxAttachmentSizeMb) * 1024L * 1024L;
 
-    public async Task<IReadOnlyList<TaskItemDto>> GetAllAsync(
-        Guid? tagId = null,
-        string? search = null,
-        string? status = null,
+    public async Task<PagedList<TaskItemDto>> GetPagedAsync(
+        TaskSearchQuery query,
         CancellationToken cancellationToken = default)
     {
         TaskItemStatus? parsedStatus = null;
-        if (!string.IsNullOrWhiteSpace(status) &&
-            Enum.TryParse<TaskItemStatus>(status.Trim(), ignoreCase: true, out var s) &&
+        if (!string.IsNullOrWhiteSpace(query.Status) &&
+            Enum.TryParse<TaskItemStatus>(query.Status.Trim(), ignoreCase: true, out var s) &&
             Enum.IsDefined(s))
         {
             parsedStatus = s;
         }
 
-        var tasks = await taskRepository.GetAllAsync(tagId, search, parsedStatus, cancellationToken);
-        return tasks.Select(MapToDto).ToList();
+        var (page, pageSize) = PaginationDefaults.Normalize(query.Page, query.PageSize);
+
+        var filter = new TaskItemQueryFilter
+        {
+            Page = page,
+            PageSize = pageSize,
+            Search = query.Search,
+            Status = parsedStatus,
+            TagId = query.TagId,
+            TagName = query.TagName,
+            DeadlineFrom = query.DeadlineFrom,
+            DeadlineTo = query.DeadlineTo,
+            OverdueOnly = query.OverdueOnly,
+            HasAttachments = query.HasAttachments,
+            CreatedFrom = query.CreatedFrom,
+            CreatedTo = query.CreatedTo,
+            SortBy = query.SortBy,
+            SortDir = query.SortDir,
+        };
+
+        var result = await taskRepository.GetPagedAsync(filter, cancellationToken);
+        return new PagedList<TaskItemDto>(
+            result.Items.Select(MapToDto).ToList(),
+            result.TotalCount,
+            result.Page,
+            result.PageSize);
     }
 
     public async Task<Result<TaskItemDto>> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
