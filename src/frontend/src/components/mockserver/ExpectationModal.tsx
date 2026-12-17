@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  generateUuid,
   getExpectationKind,
   type MockActionKind,
   type MockDelay,
@@ -64,14 +65,41 @@ const VELOCITY_FORWARD_TEMPLATE = `{
   }
 }`;
 
-function recordToKv(map?: Record<string, string[]>): KeyValueItem[] {
+function recordToKv(map?: unknown): KeyValueItem[] {
   if (!map) return [];
   const items: KeyValueItem[] = [];
-  for (const [key, values] of Object.entries(map)) {
-    for (const value of values) {
-      items.push({ id: `${key}-${Math.random().toString(36).slice(2)}`, key, value });
+
+  if (Array.isArray(map)) {
+    for (const entry of map) {
+      if (entry && typeof entry === 'object' && 'name' in entry) {
+        const name = String((entry as { name: unknown }).name ?? '');
+        const rawVals = (entry as { values?: unknown }).values;
+        const vals = Array.isArray(rawVals) ? rawVals : rawVals !== undefined ? [rawVals] : [''];
+        for (const v of vals) {
+          items.push({ id: `${name}-${Math.random().toString(36).slice(2)}`, key: name, value: String(v ?? '') });
+        }
+      }
+    }
+    return items;
+  }
+
+  if (typeof map === 'object') {
+    for (const [key, rawValues] of Object.entries(map as Record<string, unknown>)) {
+      const values = Array.isArray(rawValues)
+        ? rawValues
+        : rawValues !== undefined && rawValues !== null
+          ? [rawValues]
+          : [];
+      for (const value of values) {
+        items.push({
+          id: `${key}-${Math.random().toString(36).slice(2)}`,
+          key,
+          value: String(value ?? ''),
+        });
+      }
     }
   }
+
   return items;
 }
 
@@ -166,7 +194,7 @@ export function ExpectationModal({
     setShowJsonPreview(false);
 
     if (editing) {
-      setExpId(editing.id ?? crypto.randomUUID());
+      setExpId(editing.id ?? generateUuid());
       setPriority(editing.priority ?? 0);
       const isUnlimited = editing.times?.unlimited ?? editing.times?.remainingTimes === undefined;
       setUnlimitedTimes(isUnlimited);
@@ -276,7 +304,7 @@ export function ExpectationModal({
         setCallbackClass(cb.callbackClass);
       }
     } else {
-      setExpId(crypto.randomUUID());
+      setExpId(generateUuid());
       setPriority(0);
       setUnlimitedTimes(true);
       setRemainingTimes(1);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -12,7 +12,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Send,
   Server,
@@ -27,12 +26,13 @@ import {
 import {
   clearMockServerLogs,
   deleteExpectationById,
+  findLinkedCallbacks,
+  generateUuid,
   getActiveExpectations,
   getExpectationKind,
   getExpectationSummary,
   getMockServerStatus,
   getRecordedLogs,
-  resetMockServer,
   saveExpectation,
   sendMockTestRequest,
   type MockActionKind,
@@ -108,6 +108,7 @@ export function MockServerApp({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedCallbacksKey, setExpandedCallbacksKey] = useState<string | null>(null);
 
   // Expectation Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -223,22 +224,42 @@ export function MockServerApp({
   };
 
   const handleSaveExpectation = async (exp: MockServerExpectation) => {
-    await saveExpectation(exp);
+    const previous = editingExp;
+    if (previous?.id) {
+      await deleteExpectationById(previous.id);
+      try {
+        await saveExpectation(exp);
+      } catch (err) {
+        // Restore previous expectation if saving the updated one failed
+        try {
+          await saveExpectation(previous);
+        } catch {
+          // ignore restore failure
+        }
+        throw err;
+      }
+    } else {
+      await saveExpectation(exp);
+    }
+
     await refreshAll();
     onToast(
       'success',
-      editingExp
+      previous
         ? `Expectation ${exp.httpRequest.path ?? ''} обновлён`
         : `Expectation ${exp.httpRequest.path ?? ''} создан`,
     );
   };
 
   const handleDuplicate = async (exp: MockServerExpectation) => {
-    const clone: MockServerExpectation = {
-      ...structuredClone(exp),
-      id: crypto.randomUUID(),
-    };
     try {
+      const clone = JSON.parse(JSON.stringify(exp)) as MockServerExpectation;
+      clone.id = generateUuid();
+      if (clone.times && clone.times.unlimited === false && (clone.times.remainingTimes ?? 0) <= 0) {
+        clone.times = { unlimited: true };
+      }
+      delete clone.timeToLive;
+
       await saveExpectation(clone);
       await refreshAll();
       onToast('success', 'Expectation продублирован');
@@ -255,16 +276,6 @@ export function MockServerApp({
       onToast('success', `Expectation ${exp.httpRequest.path ?? ''} удалён`);
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Не удалось удалить');
-    }
-  };
-
-  const handleReset = async () => {
-    try {
-      await resetMockServer();
-      await refreshAll();
-      onToast('success', 'Все ожидания и логи MockServer очищены');
-    } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Ошибка сброса MockServer');
     }
   };
 
@@ -595,26 +606,14 @@ export function MockServerApp({
               </button>
 
               {section === 'expectations' && (
-                <>
-                  <button
-                    type="button"
-                    className="jira-btn jira-btn--subtle"
-                    onClick={() => void handleReset()}
-                    disabled={expectations.length === 0 && logs.length === 0}
-                    title="Удалить все ожидания и очистить логи"
-                  >
-                    <RotateCcw size={15} />
-                    <span>Reset</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="jira-btn jira-btn--primary"
-                    onClick={() => openCreateModal()}
-                  >
-                    <Plus size={16} />
-                    <span>Создать мок</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="jira-btn jira-btn--primary"
+                  onClick={() => openCreateModal()}
+                >
+                  <Plus size={16} />
+                  <span>Создать мок</span>
+                </button>
               )}
 
               {section === 'logs' && (
@@ -775,105 +774,255 @@ export function MockServerApp({
                     </thead>
                     <tbody>
                       {paginatedExpectations.map((exp, idx) => {
+                        const rowKey = exp.id ?? `exp-${idx}`;
                         const kind = getExpectationKind(exp);
                         const summary = getExpectationSummary(exp);
+                        const linkedCallbacks =
+                          kind !== 'callback' ? findLinkedCallbacks(exp, expectations) : [];
+                        const isCallbacksExpanded =
+                          expandedCallbacksKey === rowKey && linkedCallbacks.length > 0;
                         const timesLabel =
                           exp.times?.unlimited === false && exp.times.remainingTimes !== undefined
                             ? `${exp.times.remainingTimes}×`
                             : '∞';
 
                         return (
-                          <tr key={exp.id ?? idx}>
-                            <td>
-                              {exp.id ? (
-                                <div className="jira-id-cell">
-                                  <code className="jira-id-code" title={exp.id}>
-                                    {exp.id}
-                                  </code>
-                                  <button
-                                    type="button"
-                                    className="jira-icon-btn jira-icon-btn--xs"
-                                    onClick={() => void handleCopyId(exp.id!)}
-                                    title="Скопировать ID"
-                                  >
-                                    {copiedId === exp.id ? (
-                                      <Check size={13} className="jira-success-icon" />
-                                    ) : (
-                                      <Copy size={13} />
-                                    )}
-                                  </button>
+                          <Fragment key={rowKey}>
+                            <tr>
+                              <td>
+                                {exp.id ? (
+                                  <div className="jira-id-cell">
+                                    <code className="jira-id-code" title={exp.id}>
+                                      {exp.id}
+                                    </code>
+                                    <button
+                                      type="button"
+                                      className="jira-icon-btn jira-icon-btn--xs"
+                                      onClick={() => void handleCopyId(exp.id!)}
+                                      title="Скопировать ID"
+                                    >
+                                      {copiedId === exp.id ? (
+                                        <Check size={13} className="jira-success-icon" />
+                                      ) : (
+                                        <Copy size={13} />
+                                      )}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="jira-muted-text">—</span>
+                                )}
+                              </td>
+                              <td>
+                                <span
+                                  className={`ms-method-badge ${getMethodBadgeClass(
+                                    exp.httpRequest.method,
+                                  )}`}
+                                >
+                                  {exp.httpRequest.method || 'ANY'}
+                                </span>
+                              </td>
+                              <td>
+                                <div className="ms-path-cell">
+                                  <code className="ms-path-code">{exp.httpRequest.path || '/*'}</code>
+                                  {exp.priority ? (
+                                    <span className="ms-priority-tag">P:{exp.priority}</span>
+                                  ) : null}
                                 </div>
-                              ) : (
-                                <span className="jira-muted-text">—</span>
-                              )}
-                            </td>
-                            <td>
-                              <span
-                                className={`ms-method-badge ${getMethodBadgeClass(
-                                  exp.httpRequest.method,
-                                )}`}
-                              >
-                                {exp.httpRequest.method || 'ANY'}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="ms-path-cell">
-                                <code className="ms-path-code">{exp.httpRequest.path || '/*'}</code>
-                                {exp.priority ? (
-                                  <span className="ms-priority-tag">P:{exp.priority}</span>
-                                ) : null}
-                              </div>
-                            </td>
-                            <td>
-                              <span className={`ms-kind-pill ms-kind-pill--${kind}`}>
-                                {kind === 'mock'
-                                  ? 'МОК'
-                                  : kind === 'forward'
-                                    ? 'FORWARD'
-                                    : 'CALLBACK'}
-                              </span>
-                            </td>
-                            <td>
-                              <span className="ms-summary-text">{summary}</span>
-                            </td>
-                            <td>
-                              <span className="jira-issue-key-badge">{timesLabel}</span>
-                            </td>
-                            <td className="jira-actions-cell">
-                              <button
-                                type="button"
-                                className="jira-icon-btn"
-                                onClick={() => openInTester(exp)}
-                                title="Протестировать в HTTP Тестере"
-                              >
-                                <Play size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="jira-icon-btn"
-                                onClick={() => openEditModal(exp)}
-                                title="Редактировать"
-                              >
-                                <Pencil size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="jira-icon-btn"
-                                onClick={() => void handleDuplicate(exp)}
-                                title="Дублировать"
-                              >
-                                <Copy size={14} />
-                              </button>
-                              <button
-                                type="button"
-                                className="jira-icon-btn jira-icon-btn--danger"
-                                onClick={() => void handleDelete(exp)}
-                                title="Удалить"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </td>
-                          </tr>
+                              </td>
+                              <td>
+                                <span className={`ms-kind-pill ms-kind-pill--${kind}`}>
+                                  {kind === 'mock'
+                                    ? 'МОК'
+                                    : kind === 'forward'
+                                      ? 'FORWARD'
+                                      : 'CALLBACK'}
+                                </span>
+                              </td>
+                              <td>
+                                <div className="ms-action-cell">
+                                  <span className="ms-summary-text">{summary}</span>
+                                  {kind !== 'callback' && (
+                                    <div className="ms-linked-cb-bar">
+                                      {linkedCallbacks.length > 0 ? (
+                                        <button
+                                          type="button"
+                                          className={`ms-linked-cb-pill ${
+                                            isCallbacksExpanded ? 'ms-linked-cb-pill--open' : ''
+                                          }`}
+                                          onClick={() =>
+                                            setExpandedCallbacksKey((prev) =>
+                                              prev === rowKey ? null : rowKey,
+                                            )
+                                          }
+                                          title="Показать связанные Callback-правила"
+                                        >
+                                          <Webhook size={12} />
+                                          <span>Колбэки ({linkedCallbacks.length})</span>
+                                          {isCallbacksExpanded ? (
+                                            <ChevronDown size={12} />
+                                          ) : (
+                                            <ChevronRight size={12} />
+                                          )}
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          className="ms-linked-cb-add"
+                                          onClick={() =>
+                                            openCreateModal({
+                                              kind: 'callback',
+                                              method: exp.httpRequest.method || 'ANY',
+                                              path: exp.httpRequest.path || '/',
+                                            })
+                                          }
+                                          title="Создать связанный Callback для этого пути"
+                                        >
+                                          <Plus size={11} />
+                                          <span>Колбэк</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <span className="jira-issue-key-badge">{timesLabel}</span>
+                              </td>
+                              <td className="jira-actions-cell">
+                                <button
+                                  type="button"
+                                  className="jira-icon-btn"
+                                  onClick={() => openInTester(exp)}
+                                  title="Протестировать в HTTP Тестере"
+                                >
+                                  <Play size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="jira-icon-btn"
+                                  onClick={() => openEditModal(exp)}
+                                  title="Редактировать"
+                                >
+                                  <Pencil size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="jira-icon-btn"
+                                  onClick={() => void handleDuplicate(exp)}
+                                  title="Дублировать"
+                                >
+                                  <Copy size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="jira-icon-btn jira-icon-btn--danger"
+                                  onClick={() => void handleDelete(exp)}
+                                  title="Удалить"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </td>
+                            </tr>
+
+                            {isCallbacksExpanded && (
+                              <tr className="ms-linked-cb-row">
+                                <td colSpan={7}>
+                                  <div className="ms-linked-cb-panel">
+                                    <div className="ms-linked-cb-panel__head">
+                                      <span className="ms-linked-cb-panel__title">
+                                        <Webhook size={14} />
+                                        <span>
+                                          Связанные колбэки для{' '}
+                                          <code>{exp.httpRequest.path || '/*'}</code>
+                                        </span>
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="jira-btn jira-btn--subtle ms-btn-xs"
+                                        onClick={() =>
+                                          openCreateModal({
+                                            kind: 'callback',
+                                            method: exp.httpRequest.method || 'ANY',
+                                            path: exp.httpRequest.path || '/',
+                                          })
+                                        }
+                                      >
+                                        <Plus size={12} />
+                                        <span>Добавить колбэк</span>
+                                      </button>
+                                    </div>
+
+                                    <div className="ms-linked-cb-list">
+                                      {linkedCallbacks.map(({ callback: cb, reason }, cbIdx) => (
+                                        <div
+                                          key={cb.id ?? `cb-${cbIdx}`}
+                                          className="ms-linked-cb-item"
+                                        >
+                                          <div className="ms-linked-cb-item__main">
+                                            <span
+                                              className={`ms-method-badge ${getMethodBadgeClass(
+                                                cb.httpRequest.method,
+                                              )}`}
+                                            >
+                                              {cb.httpRequest.method || 'ANY'}
+                                            </span>
+                                            <code className="ms-path-code">
+                                              {cb.httpRequest.path || '/*'}
+                                            </code>
+                                            <span className="ms-linked-cb-reason">{reason}</span>
+                                            <span className="ms-summary-text">
+                                              {getExpectationSummary(cb)}
+                                            </span>
+                                          </div>
+
+                                          <div className="ms-linked-cb-item__right">
+                                            {cb.id && (
+                                              <div className="jira-id-cell">
+                                                <code className="jira-id-code" title={cb.id}>
+                                                  {cb.id}
+                                                </code>
+                                                <button
+                                                  type="button"
+                                                  className="jira-icon-btn jira-icon-btn--xs"
+                                                  onClick={() => void handleCopyId(cb.id!)}
+                                                  title="Скопировать ID колбэка"
+                                                >
+                                                  {copiedId === cb.id ? (
+                                                    <Check
+                                                      size={12}
+                                                      className="jira-success-icon"
+                                                    />
+                                                  ) : (
+                                                    <Copy size={12} />
+                                                  )}
+                                                </button>
+                                              </div>
+                                            )}
+                                            <button
+                                              type="button"
+                                              className="jira-icon-btn jira-icon-btn--xs"
+                                              onClick={() => openInTester(cb)}
+                                              title="Протестировать колбэк"
+                                            >
+                                              <Play size={13} />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="jira-icon-btn jira-icon-btn--xs"
+                                              onClick={() => openEditModal(cb)}
+                                              title="Редактировать колбэк"
+                                            >
+                                              <Pencil size={13} />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </tbody>

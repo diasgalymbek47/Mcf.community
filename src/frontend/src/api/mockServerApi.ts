@@ -2,6 +2,25 @@ import { getApiBaseUrl, getMockServerUrl } from '../settings/runtimeSettings';
 
 const MOCKSERVER_TARGET_HEADER = 'X-MockServer-Target';
 
+export function generateUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 function buildProxyUrl(path: string): string {
   const normalized = path.startsWith('/') ? path : `/${path}`;
   return `${getApiBaseUrl()}/api/mockserver-proxy${normalized}`;
@@ -144,6 +163,101 @@ export function getExpectationKind(exp: MockServerExpectation): MockActionKind {
     return 'callback';
   }
   return 'mock';
+}
+
+export interface LinkedCallbackMatch {
+  callback: MockServerExpectation;
+  reason: string;
+}
+
+function getBaseRoutePrefix(rawPath?: string): string | null {
+  if (!rawPath) return null;
+  const cleaned = rawPath.split('?')[0].replace(/\/+$/, '');
+  const segments = cleaned
+    .split('/')
+    .filter((s) => s && !/[.*+?^${}()|[\]\\]/.test(s));
+  if (segments.length === 0) return null;
+  const take = segments.length >= 2 ? 2 : 1;
+  return `/${segments.slice(0, take).join('/')}`.toLowerCase();
+}
+
+function matchesAsRegex(pattern: string, candidate: string): boolean {
+  if (!pattern || !candidate) return false;
+  try {
+    return new RegExp(`^(?:${pattern})$`, 'i').test(candidate);
+  } catch {
+    return false;
+  }
+}
+
+function extractTextForReference(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return '';
+  }
+}
+
+export function findLinkedCallbacks(
+  target: MockServerExpectation,
+  allExpectations: MockServerExpectation[],
+): LinkedCallbackMatch[] {
+  if (getExpectationKind(target) === 'callback') return [];
+
+  const targetPath = (target.httpRequest.path ?? '').trim();
+  const targetPrefix = getBaseRoutePrefix(targetPath);
+  const targetId = (target.id ?? '').trim().toLowerCase();
+  const targetBodyText = extractTextForReference(
+    target.httpResponse?.body ?? target.httpOverrideForwardedRequest?.httpResponse?.body,
+  ).toLowerCase();
+
+  const matches: LinkedCallbackMatch[] = [];
+
+  for (const exp of allExpectations) {
+    if (exp === target || (target.id && exp.id && exp.id === target.id)) continue;
+    if (getExpectationKind(exp) !== 'callback') continue;
+
+    const cbPath = (exp.httpRequest.path ?? '').trim();
+    const cbId = (exp.id ?? '').trim().toLowerCase();
+    const cbTemplate = (
+      exp.httpResponseTemplate?.template ??
+      exp.httpForwardTemplate?.template ??
+      ''
+    ).toLowerCase();
+
+    if (targetPath && cbPath && targetPath.toLowerCase() === cbPath.toLowerCase()) {
+      matches.push({ callback: exp, reason: 'Тот же путь' });
+      continue;
+    }
+
+    if (
+      targetPath &&
+      cbPath &&
+      (matchesAsRegex(cbPath, targetPath) || matchesAsRegex(targetPath, cbPath))
+    ) {
+      matches.push({ callback: exp, reason: 'Совпадение по шаблону' });
+      continue;
+    }
+
+    if (
+      (targetId && (cbId.includes(targetId) || cbTemplate.includes(targetId))) ||
+      (targetPath && cbTemplate.includes(targetPath.toLowerCase())) ||
+      (cbPath && targetBodyText.includes(cbPath.toLowerCase())) ||
+      (cbId && targetBodyText.includes(cbId))
+    ) {
+      matches.push({ callback: exp, reason: 'Ссылка в теле/шаблоне' });
+      continue;
+    }
+
+    const cbPrefix = getBaseRoutePrefix(cbPath);
+    if (targetPrefix && cbPrefix && targetPrefix === cbPrefix) {
+      matches.push({ callback: exp, reason: `Общий маршрут (${targetPrefix})` });
+    }
+  }
+
+  return matches;
 }
 
 export function getExpectationSummary(exp: MockServerExpectation): string {
